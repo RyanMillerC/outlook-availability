@@ -1,6 +1,10 @@
+// 1. Open your Outlook calendar in Chrome
+// 2. Open Developer Tools console
+// 3. Paste this script
+
 (function () {
-  const startTime = "9:00 AM";
-  const endTime = "5:00 PM";
+  const startTime = "9:00 AM"; // Earliest daily availability
+  const endTime = "4:00 PM";   // Latest daily availability
 
   function roundDown30(mins) {
     return Math.floor(mins / 30) * 30;
