@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Outlook Availability",
+  "version": "1.0",
+  "description": "Print Outlook availability to help with scheduling external meetings.",
+  "permissions": ["clipboardRead", "scripting", "activeTab"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Outlook Availability"
+  }
+}
