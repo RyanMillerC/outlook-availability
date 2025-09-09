@@ -1,96 +1,142 @@
 document.addEventListener("DOMContentLoaded", async () => {
-  const name = "Ryan Miller";
-  const startHour = 9;
-  const endHour = 17;
+  const startTime = "9:00 AM"; // Earliest daily availability
+  const endTime = "4:00 PM";   // Latest daily availability
 
-  const busy = [];
-
-  const cells = Array.from(document.querySelectorAll('td'));
-  for (const cell of cells) {
-    const textContent = cell.textContent.trim();
-    const lines = textContent.split('\n').map(line => line.trim()).filter(line => line !== '');
-    if (lines.length >= 9 && (lines[7] === 'Busy' || lines[7] === 'Out of Office')) {
-      const timeRange = lines[1];
-      const day = lines[2];
-      const month = lines[3];
-      const year = lines[4];
-      busy.push({ day, month, year, timeRange });
-    }
+  function roundDown30(mins) {
+    return Math.floor(mins / 30) * 30;
   }
 
-  const grouped = {};
-
-  for (const entry of busy) {
-    const key = `${entry.day}, ${entry.month} ${entry.year}`;
-    if (!grouped[key]) grouped[key] = [];
-    grouped[key].push(entry.timeRange);
+  function roundUp30(mins) {
+    return Math.ceil(mins / 30) * 30;
   }
 
-  const availability = {};
-  const daysOfWeek = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
-  const baseDate = new Date();
-  baseDate.setDate(baseDate.getDate() - baseDate.getDay() + 1); // Monday
+  function timeToMinutes(t) {
+    const match = t.match(/(\d{1,2}):(\d{2}) (AM|PM)/);
+    if (!match) return NaN;
+    const [, hour, minute, ampm] = match;
+    let h = parseInt(hour);
+    const m = parseInt(minute);
+    if (ampm === "PM" && h !== 12) h += 12;
+    if (ampm === "AM" && h === 12) h = 0;
+    return h * 60 + m;
+  }
 
-  for (let i = 0; i < 5; i++) {
-    const date = new Date(baseDate);
-    date.setDate(baseDate.getDate() + i);
-    const options = { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' };
-    const key = date.toLocaleDateString('en-US', options);
-    const busyTimes = (grouped[key] || []).map(t => {
-      const [start, end] = t.split(' to ');
-      return { start, end };
+  function minutesToTime(mins) {
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    const ampm = h >= 12 ? "PM" : "AM";
+    const hr = h % 12 || 12;
+    return `${hr}:${m.toString().padStart(2, "0")} ${ampm}`;
+  }
+
+  const busy = {};
+  const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+
+  const elements = [...document.querySelectorAll("*")].filter(
+    el => el.getAttribute("aria-label")?.match(/\d{1,2}:\d{2} (AM|PM) to \d{1,2}:\d{2} (AM|PM)/)
+  );
+
+  console.log(elements);
+
+  elements.forEach(el => {
+    const aria = el.getAttribute("aria-label");
+    const parts = aria.split(", ").map(p => p.trim());
+
+    const timePart = parts.find(p =>
+      /\d{1,2}:\d{2} (AM|PM) to \d{1,2}:\d{2} (AM|PM)/.test(p)
+    );
+
+    const dayIndex = parts.findIndex(p =>
+      /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/.test(p)
+    );
+
+    if (!timePart || dayIndex < 0 || !parts[dayIndex + 1] || !parts[dayIndex + 2]) return;
+
+    const label = `${parts[dayIndex]}, ${parts[dayIndex + 1]} ${parts[dayIndex + 2]}`;
+    const [startStr, endStr] = timePart.split(" to ");
+    const start = timeToMinutes(startStr);
+    const end = timeToMinutes(endStr);
+    if (isNaN(start) || isNaN(end)) return;
+
+    if (!busy[label]) busy[label] = [];
+    busy[label].push([start, end]);
+  });
+
+  const workStart = timeToMinutes(startTime);
+  const workEnd = timeToMinutes(endTime);
+  const lines = [];
+
+  Object.keys(busy)
+    .sort((a, b) => new Date(a.split(", ")[1]) - new Date(b.split(", ")[1]))
+    .forEach(label => {
+      const dayName = label.split(",")[0];
+      if (!weekdays.includes(dayName)) return;
+
+      const dayBusy = busy[label].sort((a, b) => a[0] - b[0]);
+      const merged = [];
+
+      for (const [start, end] of dayBusy) {
+        if (!merged.length || start > merged[merged.length - 1][1]) {
+          merged.push([start, end]);
+        } else {
+          merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], end);
+        }
+      }
+
+      const slots = [];
+      let cur = workStart;
+
+      for (const [start, end] of merged) {
+        if (start > cur) {
+          const freeStart = Math.max(cur, workStart);
+          const freeEnd = Math.min(start, workEnd);
+          const roundedStart = roundUp30(freeStart);
+          const roundedEnd = roundDown30(freeEnd);
+          if (roundedEnd > roundedStart) {
+            slots.push([roundedStart, roundedEnd]);
+          }
+        }
+        cur = Math.max(cur, end);
+      }
+
+      if (cur < workEnd) {
+        const roundedStart = roundUp30(cur);
+        const roundedEnd = roundDown30(workEnd);
+        if (roundedEnd > roundedStart) {
+          slots.push([roundedStart, roundedEnd]);
+        }
+      }
+
+      if (slots.length) {
+        const formatted = slots
+          .map(([s, e]) => `${minutesToTime(s)}–${minutesToTime(e)}`)
+          .join(",  ");
+        lines.push({ label, formatted });
+      }
     });
 
-    busyTimes.sort((a, b) => new Date(`1970/01/01 ${a.start}`) - new Date(`1970/01/01 ${b.start}`));
-
-    let available = [];
-    let currentStart = `${startHour}:00 AM`;
-
-    function toMinutes(str) {
-      const [time, meridian] = str.split(' ');
-      let [h, m] = time.split(':');
-      if (!m) m = '00';
-      h = parseInt(h, 10);
-      m = parseInt(m, 10);
-      if (meridian === 'PM' && h !== 12) h += 12;
-      if (meridian === 'AM' && h === 12) h = 0;
-      return h * 60 + m;
-    }
-
-    function fromMinutes(mins) {
-      let h = Math.floor(mins / 60);
-      let m = mins % 60;
-      const ampm = h >= 12 ? 'PM' : 'AM';
-      h = h % 12;
-      if (h === 0) h = 12;
-      return `${h}:${m.toString().padStart(2, '0')} ${ampm}`;
-    }
-
-    for (const { start, end } of busyTimes) {
-      const startMin = toMinutes(start);
-      const currentMin = toMinutes(currentStart);
-      if (startMin > currentMin) {
-	available.push(`${fromMinutes(currentMin)}–${fromMinutes(startMin)}`);
-      }
-      currentStart = end;
-    }
-
-    const endMin = endHour * 60;
-    const currentEndMin = toMinutes(currentStart);
-    if (currentEndMin < endMin) {
-      available.push(`${fromMinutes(currentEndMin)}–${fromMinutes(endMin)}`);
-    }
-
-    const displayKey = `${date.toLocaleDateString('en-US', { weekday: 'long' })}, ${date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}`;
-    availability[displayKey] = available;
-  }
-
+  // Build single output string with styling placeholders
   let output = "My availability is -\n\n";
-  for (const [date, times] of Object.entries(availability)) {
-    if (times.length === 0) continue;
-    output += `%c${date}:  %c${times.join(',  ')}\n`;
+
+  const styleBold = "font-weight: bold;";
+  const styleNormal = "font-weight: normal;";
+
+  const parts = [];
+  lines.forEach(({ label, formatted }) => {
+    parts.push(`%c${label}:%c ${formatted}`);
+  });
+
+  console.log(lines);
+
+  // Compose styles array: alternating bold, normal
+  const styles = [];
+  for (let i = 0; i < lines.length; i++) {
+    styles.push(styleBold, styleNormal);
   }
 
-  const pre = document.getElementById('output');
-  pre.textContent = output.replace(/%c/g, '');
+  console.log(output + parts.join("\n"), ...styles);
+
+  //const pre = document.getElementById('output');
+  //pre.textContent = output.replace(/%c/g, '');
+  //pre.textContent = (output + parts.join("\n")).replace(/%c/g, '');
 });
